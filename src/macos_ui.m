@@ -41,6 +41,56 @@ static NSString *LBStr(NSString *ru, NSString *en) {
     return LBIsRussian() ? ru : en;
 }
 
+static NSImage *LBCreateMenuBarIcon(void) {
+    NSSize sz = NSMakeSize(18.0, 18.0);
+    NSImage *img = [NSImage imageWithSize:sz flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        CGFloat cx = NSMidX(rect);
+        CGFloat cy = NSMidY(rect);
+        CGFloat r  = 8.2;
+        CGFloat ringR = r * 0.78;
+        CGFloat lw = 1.55;
+
+        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
+
+        // Open dynamic loop halo (two curved arcs, distinct from any monitor/TV icon)
+        NSBezierPath *arc1 = [NSBezierPath bezierPath];
+        [arc1 appendBezierPathWithArcWithCenter:NSMakePoint(cx, cy) radius:ringR startAngle:22.0 endAngle:158.0 clockwise:NO];
+        arc1.lineWidth = lw;
+        arc1.lineCapStyle = NSLineCapStyleRound;
+        [arc1 stroke];
+
+        NSBezierPath *arc2 = [NSBezierPath bezierPath];
+        [arc2 appendBezierPathWithArcWithCenter:NSMakePoint(cx, cy) radius:ringR startAngle:202.0 endAngle:338.0 clockwise:NO];
+        arc2.lineWidth = lw;
+        arc2.lineCapStyle = NSLineCapStyleRound;
+        [arc2 stroke];
+
+        // Crisp 4-point luminous prism/star in center (Luma)
+        CGFloat sr = r * 0.48;
+        CGFloat cp = sr * 0.24;
+        NSBezierPath *star = [NSBezierPath bezierPath];
+        [star moveToPoint:NSMakePoint(cx, cy + sr)];
+        [star curveToPoint:NSMakePoint(cx + sr, cy)
+             controlPoint1:NSMakePoint(cx + cp * 0.4, cy + cp)
+             controlPoint2:NSMakePoint(cx + cp, cy + cp * 0.4)];
+        [star curveToPoint:NSMakePoint(cx, cy - sr)
+             controlPoint1:NSMakePoint(cx + cp, cy - cp * 0.4)
+             controlPoint2:NSMakePoint(cx + cp * 0.4, cy - cp)];
+        [star curveToPoint:NSMakePoint(cx - sr, cy)
+             controlPoint1:NSMakePoint(cx - cp * 0.4, cy - cp)
+             controlPoint2:NSMakePoint(cx - cp, cy - cp * 0.4)];
+        [star curveToPoint:NSMakePoint(cx, cy + sr)
+             controlPoint1:NSMakePoint(cx - cp, cy + cp * 0.4)
+             controlPoint2:NSMakePoint(cx - cp * 0.4, cy + cp)];
+        [star closePath];
+        [star fill];
+        return YES;
+    }];
+    [img setTemplate:YES];
+    return img;
+}
+
 static NSString *LBCString(const char *s) {
     return s ? [NSString stringWithUTF8String:s] : @"";
 }
@@ -1004,9 +1054,7 @@ static CGEventRef LBMediaKeyTapCallback(CGEventTapProxy proxy, CGEventType type,
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     NSStatusBarButton *btn = self.statusItem.button;
-    NSImage *icon = [NSImage imageWithSystemSymbolName:@"sparkles.tv" accessibilityDescription:@"LumaBar"];
-    if (!icon) icon = [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:@"LumaBar"];
-    [icon setTemplate:YES];
+    NSImage *icon = LBCreateMenuBarIcon();
     btn.image = icon;
     btn.toolTip = LBStr(
         @"LumaBar — Живые обои и управление дисплеями",
