@@ -1020,6 +1020,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 @property (nonatomic, assign) NSInteger activeTab; // 0 = Display, 1 = Color & Tools, 2 = Wallpapers
 @property (nonatomic, assign) CFMachPortRef mediaEventTap;
 @property (nonatomic, assign) CFRunLoopSourceRef mediaRunLoopSource;
+@property (nonatomic, strong) id outsideClickMonitor;
 @property (nonatomic, copy) NSString *toastMessage;
 @property (nonatomic, strong) NSTimer *toastTimer;
 
@@ -1151,6 +1152,13 @@ static CGEventRef LBMediaKeyTapCallback(CGEventTapProxy proxy, CGEventType type,
     [wsnc addObserver:self selector:@selector(onScreensDidSleep:) name:NSWorkspaceScreensDidSleepNotification object:nil];
     [wsnc addObserver:self selector:@selector(onSystemWake:) name:NSWorkspaceDidWakeNotification object:nil];
     [wsnc addObserver:self selector:@selector(onSystemWake:) name:NSWorkspaceScreensDidWakeNotification object:nil];
+    [wsnc addObserver:self selector:@selector(onOtherAppActivated:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
+    [wsnc addObserver:self selector:@selector(onActiveSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onAppResignedActive:)
+                                                 name:NSApplicationDidResignActiveNotification
+                                               object:nil];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(onScreenParamsChanged:)
@@ -1165,10 +1173,52 @@ static CGEventRef LBMediaKeyTapCallback(CGEventTapProxy proxy, CGEventType type,
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     [self.pollTimer invalidate];
+    [self removeOutsideClickMonitor];
     [self teardownMediaKeyTap];
     [self.pipCtrl stop];
     [self.virtualMgr destroyAll];
     [self.wallpaperMgr teardownAll];
+}
+
+- (void)closePopoverIfShown {
+    if (self.popover.isShown) {
+        [self.popover performClose:nil];
+    }
+}
+
+- (void)onAppResignedActive:(NSNotification *)note {
+    [self closePopoverIfShown];
+}
+
+- (void)onOtherAppActivated:(NSNotification *)note {
+    NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+    if (!app || app.processIdentifier != getpid()) {
+        [self closePopoverIfShown];
+    }
+}
+
+- (void)onActiveSpaceChanged:(NSNotification *)note {
+    [self closePopoverIfShown];
+}
+
+- (void)installOutsideClickMonitor {
+    if (self.outsideClickMonitor) return;
+    __weak typeof(self) weakSelf = self;
+    self.outsideClickMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown)
+                                                                      handler:^(NSEvent * _Nonnull event) {
+        [weakSelf closePopoverIfShown];
+    }];
+}
+
+- (void)removeOutsideClickMonitor {
+    if (self.outsideClickMonitor) {
+        [NSEvent removeMonitor:self.outsideClickMonitor];
+        self.outsideClickMonitor = nil;
+    }
+}
+
+- (void)popoverDidClose:(NSNotification *)notification {
+    [self removeOutsideClickMonitor];
 }
 
 // ============================================================================
@@ -1351,6 +1401,7 @@ static CGEventRef LBMediaKeyTapCallback(CGEventTapProxy proxy, CGEventType type,
                                   ofView:self.statusItem.button
                            preferredEdge:NSRectEdgeMinY];
         [NSApp activateIgnoringOtherApps:YES];
+        [self installOutsideClickMonitor];
     }
 }
 
@@ -2384,6 +2435,7 @@ static NSString *LBBrightnessString(float b) {
             [self.popover showRelativeToRect:self.statusItem.button.bounds
                                       ofView:self.statusItem.button
                                preferredEdge:NSRectEdgeMinY];
+            [self installOutsideClickMonitor];
         }
     }];
 }
