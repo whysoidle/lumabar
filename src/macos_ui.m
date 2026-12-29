@@ -230,7 +230,26 @@ static NSArray<LBColorProfileItem *> *LBInstalledDisplayICCProfiles(void) {
     }];
 }
 
-static NSURL *LBCurrentDisplayICCProfileURL(NSString *uuidStr) {
+static NSString *LBDefaultProfileIDFromInfo(NSDictionary *dict) {
+    NSDictionary *factory = dict[(__bridge NSString *)kColorSyncFactoryProfiles];
+    id pid = factory[(__bridge NSString *)kColorSyncDeviceDefaultProfileID];
+    if ([pid isKindOfClass:[NSString class]] && ((NSString *)pid).length > 0) {
+        return (NSString *)pid;
+    }
+    return @"1";
+}
+
+static NSURL *LBCoerceProfileURL(id raw) {
+    if ([raw isKindOfClass:[NSURL class]]) return (NSURL *)raw;
+    if ([raw isKindOfClass:[NSString class]]) return [NSURL URLWithString:(NSString *)raw];
+    if ([raw isKindOfClass:[NSDictionary class]]) {
+        return LBCoerceProfileURL(((NSDictionary *)raw)[(__bridge NSString *)kColorSyncDeviceProfileURL]);
+    }
+    return nil;
+}
+
+static NSURL *LBCurrentDisplayICCProfileURL(NSString *uuidStr, BOOL *outIsCustom) {
+    if (outIsCustom) *outIsCustom = NO;
     if (uuidStr.length == 0) return nil;
     CFUUIDRef uuid = CFUUIDCreateFromString(kCFAllocatorDefault, (__bridge CFStringRef)uuidStr);
     if (!uuid) return nil;
@@ -238,26 +257,42 @@ static NSURL *LBCurrentDisplayICCProfileURL(NSString *uuidStr) {
     CFRelease(uuid);
     if (!info) return nil;
     NSDictionary *dict = (__bridge_transfer NSDictionary *)info;
+    NSString *profID = LBDefaultProfileIDFromInfo(dict);
+
     NSDictionary *custom = dict[(__bridge NSString *)kColorSyncCustomProfiles];
-    NSURL *url = custom[(__bridge NSString *)kColorSyncDeviceDefaultProfileID];
-    if (!url) {
-        NSDictionary *factory = dict[(__bridge NSString *)kColorSyncFactoryProfiles];
-        NSDictionary *def = factory[(__bridge NSString *)kColorSyncDeviceDefaultProfileID];
-        if ([def isKindOfClass:[NSDictionary class]]) {
-            url = def[(__bridge NSString *)kColorSyncDeviceProfileURL];
-        } else if ([def isKindOfClass:[NSURL class]]) {
-            url = (NSURL *)def;
-        }
+    NSURL *customURL = LBCoerceProfileURL(custom[profID] ?: custom[(__bridge NSString *)kColorSyncDeviceDefaultProfileID]);
+    if (customURL) {
+        if (outIsCustom) *outIsCustom = YES;
+        return customURL;
     }
-    return url;
+
+    NSDictionary *factory = dict[(__bridge NSString *)kColorSyncFactoryProfiles];
+    return LBCoerceProfileURL(factory[profID]);
+}
+
+static NSString *LBCurrentDisplayICCProfileName(CGDirectDisplayID displayId) {
+    ColorSyncProfileRef prof = ColorSyncProfileCreateWithDisplayID(displayId);
+    if (!prof) return nil;
+    CFStringRef desc = ColorSyncProfileCopyDescriptionString(prof);
+    CFRelease(prof);
+    if (!desc) return nil;
+    return (__bridge_transfer NSString *)desc;
 }
 
 static BOOL LBSetDisplayICCProfile(NSString *uuidStr, NSURL * _Nullable profileURL) {
     if (uuidStr.length == 0) return NO;
     CFUUIDRef uuid = CFUUIDCreateFromString(kCFAllocatorDefault, (__bridge CFStringRef)uuidStr);
     if (!uuid) return NO;
+
+    NSString *profID = @"1";
+    CFDictionaryRef info = ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass, uuid);
+    if (info) {
+        NSDictionary *dict = (__bridge_transfer NSDictionary *)info;
+        profID = LBDefaultProfileIDFromInfo(dict);
+    }
+
     id val = profileURL ? (id)profileURL : (__bridge id)kCFNull;
-    NSDictionary *profDict = @{ (__bridge NSString *)kColorSyncDeviceDefaultProfileID : val };
+    NSDictionary *profDict = @{ profID : val };
     bool ok = ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass, uuid, (__bridge CFDictionaryRef)profDict);
     CFRelease(uuid);
     return ok ? YES : NO;
@@ -2005,7 +2040,10 @@ static NSString *LBBrightnessString(float b) {
         facItem.tag = -1;
         [iccPop.menu addItem:facItem];
 
-        NSURL *curICC = LBCurrentDisplayICCProfileURL(self.selectedDisplayUUID);
+        BOOL isCustomICC = NO;
+        NSURL *curICC = LBCurrentDisplayICCProfileURL(self.selectedDisplayUUID, &isCustomICC);
+        NSString *curICCPath = curICC.URLByStandardizingPath.path;
+        NSString *curICCName = LBCurrentDisplayICCProfileName(cur->display_id);
         NSInteger selICC = 0;
         NSArray<LBColorProfileItem *> *profiles = self.cachedICCProfiles ?: @[];
         for (NSUInteger pi = 0; pi < profiles.count; pi++) {
@@ -2013,8 +2051,12 @@ static NSString *LBBrightnessString(float b) {
             NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:item.name action:nil keyEquivalent:@""];
             mi.tag = (NSInteger)pi;
             [iccPop.menu addItem:mi];
-            if (curICC && [curICC.path isEqualToString:item.url.path]) {
-                selICC = (NSInteger)pi + 1;
+            if (isCustomICC) {
+                NSString *itemPath = item.url.URLByStandardizingPath.path;
+                if ((curICCPath && [curICCPath isEqualToString:itemPath]) ||
+                    (selICC == 0 && curICCName && [curICCName isEqualToString:item.name])) {
+                    selICC = (NSInteger)pi + 1;
+                }
             }
         }
         [iccPop selectItemAtIndex:selICC];
