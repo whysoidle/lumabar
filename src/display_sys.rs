@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::config::DisplayModeSpec;
+use crate::i18n::tr;
 
 pub type CGDirectDisplayID = u32;
 pub type CGError = i32;
@@ -179,6 +180,8 @@ unsafe extern "C" {
     fn CFDataGetBytePtr(the_data: CFDataRef) -> *const u8;
 
     // CoreGraphics
+    static kCGDisplayShowDuplicateLowResolutionModes: CFStringRef;
+
     fn CGGetOnlineDisplayList(
         max_displays: u32,
         online_displays: *mut CGDirectDisplayID,
@@ -574,8 +577,7 @@ pub fn enumerate_display_modes(display_id: CGDirectDisplayID) -> (DisplayModeInf
             }
         };
 
-        let key = cf_str("kCGDisplayShowDuplicateLowResolutionModes");
-        let keys = [key];
+        let keys = [kCGDisplayShowDuplicateLowResolutionModes];
         let vals = [kCFBooleanTrue];
         let opts = CFDictionaryCreate(
             ptr::null(),
@@ -585,7 +587,6 @@ pub fn enumerate_display_modes(display_id: CGDirectDisplayID) -> (DisplayModeInf
             &kCFTypeDictionaryKeyCallBacks,
             &kCFTypeDictionaryValueCallBacks,
         );
-        CFRelease(key);
 
         let arr = CGDisplayCopyAllDisplayModes(display_id, opts);
         if !opts.is_null() {
@@ -640,8 +641,17 @@ pub fn enumerate_display_modes(display_id: CGDirectDisplayID) -> (DisplayModeInf
 
 pub fn set_display_mode_by_id(display_id: CGDirectDisplayID, mode_id: i32) -> Result<(), String> {
     unsafe {
-        let key = cf_str("kCGDisplayShowDuplicateLowResolutionModes");
-        let keys = [key];
+        // Short-circuit if the requested mode is already active (avoids screen flash)
+        let cur_ref = CGDisplayCopyDisplayMode(display_id);
+        if !cur_ref.is_null() {
+            let cur_id = CGDisplayModeGetIODisplayModeID(cur_ref);
+            CGDisplayModeRelease(cur_ref);
+            if cur_id == mode_id {
+                return Ok(());
+            }
+        }
+
+        let keys = [kCGDisplayShowDuplicateLowResolutionModes];
         let vals = [kCFBooleanTrue];
         let opts = CFDictionaryCreate(
             ptr::null(),
@@ -651,14 +661,17 @@ pub fn set_display_mode_by_id(display_id: CGDirectDisplayID, mode_id: i32) -> Re
             &kCFTypeDictionaryKeyCallBacks,
             &kCFTypeDictionaryValueCallBacks,
         );
-        CFRelease(key);
 
         let arr = CGDisplayCopyAllDisplayModes(display_id, opts);
         if !opts.is_null() {
             CFRelease(opts);
         }
         if arr.is_null() {
-            return Err("Не удалось получить список режимов дисплея".to_string());
+            return Err(tr(
+                "Не удалось получить список режимов дисплея",
+                "Failed to query display modes",
+            )
+            .to_string());
         }
 
         let mut target_mode: CGDisplayModeRef = ptr::null();
@@ -673,7 +686,11 @@ pub fn set_display_mode_by_id(display_id: CGDirectDisplayID, mode_id: i32) -> Re
 
         if target_mode.is_null() {
             CFRelease(arr);
-            return Err(format!("Режим mode_id={mode_id} не найден"));
+            return Err(if crate::i18n::is_russian() {
+                format!("Режим mode_id={mode_id} не найден")
+            } else {
+                format!("Display mode (id={mode_id}) not found")
+            });
         }
 
         let mut cfg: CGDisplayConfigRef = ptr::null_mut();
@@ -715,7 +732,11 @@ pub fn set_display_mode_spec(
     {
         return set_display_mode_by_id(display_id, m.mode_id);
     }
-    Err(format!("Режим {} недоступен на этом мониторе", spec.label()))
+    Err(if crate::i18n::is_russian() {
+        format!("Режим {} недоступен на этом мониторе", spec.label())
+    } else {
+        format!("Mode {} is unavailable on this display", spec.label())
+    })
 }
 
 pub fn enumerate_displays() -> Vec<PhysicalDisplay> {
